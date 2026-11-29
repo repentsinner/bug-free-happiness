@@ -24,9 +24,9 @@ release, where a branch ruleset has nothing to block
 
 - **Not part of Flywheel.** Flywheel leaves quality checks to adopters,
   so this contract lives outside it (§spec:pipeline-phases).
-- **Not the governance-document schema.** That moved to symphonize, whose
-  reusable governance lint replaces the schema workflow the `v0` and `v1`
-  tags here still name (§spec:release-automation).
+- **Not the governance-document schema.** symphonize owns the schema, and
+  its reusable governance lint implements `quality / governance`
+  (§spec:stack-implementations).
 
 ## Required checks
 
