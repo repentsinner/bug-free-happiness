@@ -552,9 +552,8 @@ a file an adopter copies.
 This repository releases with Flywheel and carries the full ruleset
 template (§spec:ruleset-template), so it adopts everything it publishes.
 A merge that warrants a release produces a semantic-release version and
-a `v<version>` tag continuing the existing tag sequence. The `v0` and
-`v1` tags that release-please once moved stay where they are and receive
-no further updates.
+a `v<version>` tag continuing the existing tag sequence. The repository
+carries no major-version tag such as `v0` or `v1`.
 
 **Why Flywheel:** the template requires `flywheel/conventional-commit`
 and lists the Flywheel App as a bypass actor. A repository on another
@@ -566,8 +565,14 @@ template's tag namespace ruleset forbids the force push that moving one
 takes. Adopters pin commit SHAs, which Dependabot bumps, so a floating
 tag serves no adopter.
 
-**Tradeoff accepted:** a caller still pinned to `@v0` or `@v1` receives
-no updates and keeps the governance-schema workflow those tags name.
+**Why no stale major tag either:** Dependabot orders a bare major tag
+above every `v0.x` release. A major tag left on an old commit is
+therefore proposed to every adopter as an upgrade, and the workflow it
+names may not exist at that commit.
+
+**Tradeoff accepted:** a caller pinned to a major tag rather than a
+commit SHA does not resolve. Its workflow fails to load and runs no
+jobs, so the caller surfaces on its next run.
 
 **Scope boundary:** symphonize stays on release-please. It tags each
 plugin separately, and Flywheel scopes tag prefixes to release streams,
