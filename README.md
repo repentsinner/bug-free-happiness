@@ -42,13 +42,77 @@ running anything (§spec:quality-classes, §spec:ruleset-template).
 
 ## Installation
 
-Add `.github/workflows/quality.yml` to the repository, with one summary
-job per required `quality / <class>` check. Pin every action and
-reusable workflow by commit SHA with the version as a trailing comment,
-so Dependabot proposes each bump.
+Add `.github/workflows/quality.yml` to the repository. Pin every action
+and reusable workflow by commit SHA with the version as a trailing
+comment, so Dependabot proposes each bump.
+
+Most repositories call the quality pipeline, described next, and need
+nothing else in the file. A repository with jobs of its own, such as a
+GPU test or a platform build, writes its own summary jobs instead, as
+the [Usage](#usage) section shows.
+
+## Quality pipeline
+
+The pipeline runs the whole quality phase from one job: Flywheel's
+classifier, the governance lint, the stack's correctness workflow with
+a workflow lint, and, if you ask for it, the supply-chain checks. Its
+summary jobs are named `governance`, `correctness` and `security`.
+GitHub names a called job's check `<caller job> / <called job>`, so
+calling the pipeline from a job named `quality` reports the
+`quality / governance` and `quality / correctness` checks the rulesets
+require (§spec:quality-pipeline).
+
+```yaml
+name: quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality:
+    uses: repentsinner/bug-free-happiness/.github/workflows/quality-pipeline.yml@<sha> # v0.12.0
+    with:
+      stack: python
+      readme-type: library
+```
+
+The triggers and the concurrency group stay in your file, because a
+called workflow cannot declare the events that start its caller. Name
+the job `quality`: another name changes the check names, and the
+rulesets stop matching.
+
+| Input | Stack | Default | Meaning |
+| --- | --- | --- | --- |
+| `stack` | all | required | `python`, `flutter`, or `none` for a workflow lint alone |
+| `readme-type` | all | empty | README profile for the governance lint; empty skips it |
+| `security` | all | `false` | Also run the supply-chain checks and report `quality / security` |
+| `runs-on` | all | `ubuntu-latest` | Runner label, or a JSON array of labels, for the stack and security jobs |
+| `timeout-minutes` | all | `30` | Minutes each stack job may run |
+| `app-client-id` | all | empty | GitHub App for private git dependencies; pass `app-private-key` as a secret |
+| `path` | `python` | `.` | Directory of the uv project |
+| `type-checker` | `python` | `pyright` | `pyright`, or the deprecated `mypy` |
+| `packages` | `flutter` | `.` | Package directories, separated by whitespace |
+| `sdk-version` | `flutter` | empty | SDK release for a package without a `.fvmrc` |
+| `floor` | `flutter` | `false` | Also run each package on its oldest admitted SDK |
+| `downgrade` | `flutter` | `false` | Also run against each package's lowest direct dependencies |
+
+Each input means what it means for the stack workflow it reaches, which
+the sections below describe.
 
 ## Usage
 
+A repository with jobs of its own writes its summary jobs itself, and
+makes them depend on those jobs and on calls to the stack workflows.
 Each summary job depends on every job in its class, always runs, and
 fails when any of them failed or was cancelled. GitHub treats a skipped
 required check as passing, so a summary job that skips lets a broken

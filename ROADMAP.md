@@ -190,35 +190,11 @@ and confirm it cannot auto-merge.
 
 ## Quality pipeline §road:quality-pipeline
 
-### Publish the quality pipeline §road:publish-pipeline
-
-Add reusable `.github/workflows/quality-pipeline.yml`, which runs
-Flywheel's classifier, the governance lint, the named stack's workflow
-and, when asked, the security workflow, and emits the `governance`,
-`correctness` and `security` summary jobs. §spec:quality-pipeline
-§spec:summary-jobs §spec:run-cost.
-
-### Self-test the pipeline §road:pipeline-self-test
-
-Call the pipeline from `.github/workflows/quality.yml` for the Python,
-Flutter and `none` stacks against the passing fixtures, from caller jobs
-not named `quality`, so the self-test posts no second
-`quality / <class>` check, and make `quality / correctness` depend on
-each call. §spec:quality-pipeline §spec:summary-jobs. Depends on
-§road:publish-pipeline.
-
-### Document the caller and the two tiers §road:document-pipeline
-
-Show the standard adopter's caller workflow in `README.md`, list the
-pipeline's inputs, and describe when an adopter keeps local summary
-jobs. §spec:quality-pipeline. Depends on §road:pipeline-self-test.
-
 ### Move a standard adopter to the pipeline §road:adopt-pipeline
 
 Replace the quality workflow of one Python adopter whose jobs all
 finish in seconds with a caller of the pipeline. §spec:quality-pipeline
-§spec:problem. Depends on §road:document-pipeline. Maintainer action in
-that repository.
+§spec:problem. Maintainer action in that repository.
 
 **Verify:** In the adopter, open a PR, and confirm the checks list shows
 `quality / governance` and `quality / correctness` from the pipeline,

@@ -130,7 +130,7 @@ which is the failure §spec:problem describes.
 adopter twice — once to emit it, once to reapply the ruleset.
 
 ## Summary jobs §spec:summary-jobs
-*Status: in progress*
+*Status: complete*
 
 An adopting repository emits each required class from exactly one
 summary job whose display name is the class's check name. The summary
@@ -176,7 +176,7 @@ workflow to pass, but only in an organization ruleset, which a user
 account cannot have (§spec:ruleset-template).
 
 ## Quality pipeline §spec:quality-pipeline
-*Status: not started*
+*Status: in progress*
 
 A standard adopter's quality workflow holds its triggers, a concurrency
 group (§spec:run-cost), and one job named `quality` that calls this
