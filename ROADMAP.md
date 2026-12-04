@@ -187,3 +187,88 @@ it lists every difference from `rulesets/`. Apply, rerun the audit, and
 confirm it reports no drift. Confirm a Dependabot PR in the pilot
 satisfies `flywheel/conventional-commit`. Open a PR whose test fails,
 and confirm it cannot auto-merge.
+
+## Run cost in the published workflows §road:run-cost
+
+### Prepare the published workflows §road:prepare-published-workflows
+
+Lint and type-check `bfh-check` in `.github/workflows/quality.yml`, and
+share one fixture harness between the Dependabot and pin-shape fixture
+jobs there, closing two of the gaps recorded in §spec:architecture.
+
+### Add timeouts and a runner input to the stack workflows §road:stack-workflow-inputs
+
+Give every job in `python-correctness.yml`, `flutter-correctness.yml`
+and `security.yml` a timeout, and give each workflow a timeout input and
+a runner input. §spec:run-cost. Depends on
+§road:prepare-published-workflows.
+
+### Merge the security checks into one job §road:merge-security-jobs
+
+Run the Dependabot configuration check and the pin-shape check as steps
+of one job in `security.yml`, each step running after a failure.
+§spec:run-cost §spec:supply-chain. Depends on
+§road:stack-workflow-inputs.
+
+### Lint the caller's workflows in the stack job §road:stack-workflow-lint
+
+Run actionlint over the caller's workflows as steps of the job in
+`python-correctness.yml` and once per run in `flutter-correctness.yml`,
+with an input that turns it off for the self-test's fixture calls, and a
+failing fixture under `tests/fixtures/`. §spec:quality-pipeline
+§spec:run-cost. Depends on §road:stack-workflow-inputs.
+
+### Apply the run-cost rules to this repository §road:self-run-cost
+
+Give `.github/workflows/quality.yml` the concurrency group and job
+timeouts §spec:run-cost names, drop its own actionlint job in favour of
+the stack job's, and show the concurrency group and the new inputs in
+the README's usage example. §spec:run-cost §spec:summary-jobs. Depends
+on §road:merge-security-jobs and §road:stack-workflow-lint.
+
+**Verify:** On a PR, confirm every job in the run has a timeout, the
+checks list shows one security job where there were two, and
+`quality / correctness` is green. Break a workflow in a fixture, and
+confirm the stack job fails naming actionlint while its other checks
+still report. Push a second commit to the PR while the first run is in
+progress, and confirm the first run is cancelled. Merge two PRs in quick
+succession, and confirm both default-branch runs complete.
+
+## Quality pipeline §road:quality-pipeline
+
+### Publish the quality pipeline §road:publish-pipeline
+
+Add reusable `.github/workflows/quality-pipeline.yml`, which runs
+Flywheel's classifier, the governance lint, the named stack's workflow
+and, when asked, the security workflow, and emits the `governance`,
+`correctness` and `security` summary jobs. §spec:quality-pipeline
+§spec:summary-jobs §spec:run-cost. Depends on §road:self-run-cost.
+
+### Self-test the pipeline §road:pipeline-self-test
+
+Call the pipeline from `.github/workflows/quality.yml` for the Python,
+Flutter and `none` stacks against the passing fixtures, from caller jobs
+not named `quality`, so the self-test posts no second
+`quality / <class>` check, and make `quality / correctness` depend on
+each call. §spec:quality-pipeline §spec:summary-jobs. Depends on
+§road:publish-pipeline.
+
+### Document the caller and the two tiers §road:document-pipeline
+
+Show the standard adopter's caller workflow in `README.md`, list the
+pipeline's inputs, and describe when an adopter keeps local summary
+jobs. §spec:quality-pipeline. Depends on §road:pipeline-self-test.
+
+### Move a standard adopter to the pipeline §road:adopt-pipeline
+
+Replace the quality workflow of one Python adopter whose jobs all
+finish in seconds with a caller of the pipeline. §spec:quality-pipeline
+§spec:problem. Depends on §road:document-pipeline. Maintainer action in
+that repository.
+
+**Verify:** In the adopter, open a PR, and confirm the checks list shows
+`quality / governance` and `quality / correctness` from the pipeline,
+the branch ruleset is satisfied without change, and the PR merges.
+Break a test in the adopter, and confirm `quality / correctness` fails
+and blocks the merge. Confirm the adopter's quality workflow holds only
+triggers, a concurrency group and the `quality` job.
