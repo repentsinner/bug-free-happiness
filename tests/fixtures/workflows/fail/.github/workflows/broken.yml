@@ -1,0 +1,9 @@
+# Self-test fixture: actionlint fails on the job's need of a job that does
+# not exist.
+on: push
+jobs:
+  build:
+    needs: missing
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"

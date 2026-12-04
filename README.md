@@ -54,6 +54,13 @@ fails when any of them failed or was cancelled. GitHub treats a skipped
 required check as passing, so a summary job that skips lets a broken
 change merge (§spec:summary-jobs).
 
+The concurrency group cancels a pull request's run when a newer commit
+supersedes it. A push to the default branch and a merge group run each
+get a group of their own, so neither is ever cancelled: the
+default-branch run is the only test of two merged changes together. Give
+every job a timeout, because a hung job otherwise runs for six hours
+(§spec:run-cost).
+
 ```yaml
 name: quality
 
@@ -66,9 +73,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quality-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   classify:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       derived_release_commit: ${{ steps.classify.outputs.derived_release_commit }}
       promotion_pr: ${{ steps.classify.outputs.promotion_pr }}
@@ -88,13 +100,17 @@ jobs:
     needs: [classify, governance-lint]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
 ```
 
 `quality / correctness` follows the same shape over the repository's
-build, lint and test jobs. This repository's own
+build, lint and test jobs. GitHub bills each hosted job rounded up to a
+whole minute, so put checks that take seconds into one job, as steps
+that each run after a failure. Keep checks from different classes in
+separate jobs, so a failure reports under its own class. This repository's own
 [`quality.yml`](.github/workflows/quality.yml) is a complete example.
 
 ## Python correctness
@@ -106,7 +122,9 @@ runs ruff's lint and format checks, the type checker the call names
 `pytest` from the
 project's lock. It pins ruff, pyright and mypy itself, so match those
 versions locally (§spec:stack-implementations). mypy reads its targets from the project's
-`[tool.mypy]` settings.
+`[tool.mypy]` settings. The same job runs actionlint over the
+repository's workflows, so the repository needs no workflow-lint job of
+its own; set `lint-workflows: false` to skip it.
 
 ```yaml
   python:
@@ -134,6 +152,20 @@ setup-git`, or keep using an SSH key by mapping the URLs back with
       app-private-key: ${{ secrets.DEPS_READER_PRIVATE_KEY }}
 ```
 
+Every stack workflow, and `security.yml`, takes a `runs-on` input and a
+`timeout-minutes` input. `runs-on` takes a runner label or a JSON array
+of labels, so tests can run on a self-hosted runner. A self-hosted
+runner needs shellcheck for the workflow lint, and runner 2.336.0 or
+later. Keep the summary jobs on a hosted runner, so a summary still
+reports when the self-hosted runner is offline (§spec:run-cost).
+
+```yaml
+    uses: repentsinner/bug-free-happiness/.github/workflows/python-correctness.yml@<sha> # v0.11.0
+    with:
+      runs-on: '["self-hosted", "linux"]'
+      timeout-minutes: 20
+```
+
 ## Local checks
 
 `bfh-check` runs the same checks on your machine, with the same tool
@@ -158,6 +190,8 @@ the workflow resolves dependencies, runs the analyzer with infos fatal,
 checks formatting and runs the tests. Every check runs to completion, so
 the job's failure names each check that failed. A package that depends on
 the Flutter SDK runs `flutter` commands; any other package runs `dart`.
+The first package's job also runs actionlint over the repository's
+workflows; set `lint-workflows: false` to skip it.
 
 The project owns its SDK pin. The workflow reads the nearest `.fvmrc`, from
 the package directory up to the repository root, and installs that Flutter
@@ -245,8 +279,10 @@ fvm exec bash flutter-check.sh --downgrade packages/core
 
 `quality / security` reports supply-chain findings on each pull request.
 The ruleset template doesn't require it yet, so a failure shows in the
-checks list without blocking the merge (§spec:supply-chain). Its first
-job reads the repository's Dependabot configuration. The configuration
+checks list without blocking the merge (§spec:supply-chain). Its job
+checks that every Action reference pins a commit SHA with a comment
+naming its release, and reads the repository's Dependabot
+configuration. The configuration
 needs an entry for `github-actions` and for each tracked stack: `uv` or
 `pip` for Python manifests, `pub` for `pubspec.yaml`. Each entry runs
 daily or weekly, with a group that takes minor and patch updates.

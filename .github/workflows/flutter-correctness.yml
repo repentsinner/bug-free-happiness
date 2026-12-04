@@ -2,8 +2,10 @@ name: flutter-correctness
 
 # Correctness checks for Dart and Flutter packages (§spec:flutter-correctness):
 # dependency resolution, the analyzer with infos fatal, the format check and
-# the tests, one job per package and leg. An adopter calls this workflow and
-# makes its `quality / correctness` summary job depend on the call.
+# the tests, one job per package and leg. The first leg also runs actionlint
+# over the caller's workflows, so the lint runs once per call
+# (§spec:run-cost). An adopter calls this workflow and makes its
+# `quality / correctness` summary job depend on the call.
 #
 # Each job runs the flutter-check action from this workflow's own commit, so
 # the workflow and the action cannot diverge in what they check. The SDK pin
@@ -37,6 +39,22 @@ on:
           admit, under the floor leg's analyzer and formatting rules.
         type: boolean
         default: false
+      lint-workflows:
+        description: >-
+          Lint the caller's workflows with actionlint, on the first leg. The
+          quality pipeline always does; a self-test call turns it off.
+        type: boolean
+        default: true
+      runs-on:
+        description: >-
+          Runner for each package's legs: a label, or a JSON array of labels
+          such as ["self-hosted", "linux"].
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Minutes each leg may run before it is cancelled.
+        type: number
+        default: 30
       expect:
         description: >-
           Self-test only. pass, or the one check expected to fail on the
@@ -69,6 +87,7 @@ permissions:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       legs: ${{ steps.plan.outputs.legs }}
     steps:
@@ -85,13 +104,15 @@ jobs:
             | if length == 0 then ["."] else . end
             | [.[] | {path: ., leg: "pinned"},
                 (select($floor) | {path: ., leg: "floor"}),
-                (select($downgrade) | {path: ., leg: "downgrade"})]')
+                (select($downgrade) | {path: ., leg: "downgrade"})]
+            | to_entries | map(.value + {lint: (.key == 0)})')
           echo "legs=$legs" >> "$GITHUB_OUTPUT"
 
   check:
     needs: plan
     name: ${{ matrix.run.path }}${{ matrix.run.leg != 'pinned' && format(' ({0})', matrix.run.leg) || '' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     strategy:
       fail-fast: false
       matrix:
@@ -145,3 +166,8 @@ jobs:
             || inputs.expect }}
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
+
+      # $/ names this repository at the commit the caller pinned.
+      - name: Lint workflows
+        if: ${{ !cancelled() && matrix.run.lint && inputs.lint-workflows }}
+        uses: $/.github/actions/lint-workflows
