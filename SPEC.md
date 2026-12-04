@@ -28,6 +28,13 @@ from another's, and they drift:
   requests never merge.
 - Build and test jobs that are not required checks do not gate native
   auto-merge. A pull request whose build fails merges anyway.
+- Each repository's quality workflow was copied from another's and then
+  edited. A fix learned in one repository, such as a job timeout or a
+  concurrency group, reaches the others only when someone copies it by
+  hand, so the workflows drift the way the rulesets did.
+- Hosted runner time is billed per job, rounded up to a whole minute.
+  Quality workflows built from many short jobs bill several times the
+  time they run.
 
 The system shall let one ruleset set apply to every adopting repository
 unchanged, except for the owner's Flywheel App. Repositories differ
@@ -55,6 +62,48 @@ the change sound belongs to quality, not build.
 **Why not Flywheel:** Flywheel excludes quality-check execution and
 quality workflow templates from its scope (Flywheel non-goal NG1). The
 quality phase needs an owner outside it.
+
+## Architecture §spec:architecture
+*Status: in progress*
+
+This repository's code is check logic and the wiring that runs it. The
+check logic lives in scripts: `bfh-check`, the Flutter check script, and
+the `check` steps of `security.yml`. Reusable workflows and a composite
+action supply runners, toolchains, tokens and inputs to those scripts.
+
+| Principle | Mechanism | Enforcement |
+| --- | --- | --- |
+| 1. Policy apart from mechanism | Check logic in scripts; workflows only provision and call them | Review |
+| 2. Dependencies point at what changes least | Workflows depend on the scripts, never the reverse; adopters depend on pinned SHAs | Review; pin-shape check on adopters |
+| 3. Explicit, replaceable boundaries | Each external tool is invoked through its CLI at one pinned version | Fixture self-tests substitute a fixture project for the adopter |
+| 4. Side effects at the edges | Each check's outcome is decided from tool exit codes and output in one final step | Fixture self-tests |
+| 5. Explicit domain | Check names and class names are fixed vocabularies (§spec:quality-classes) | Review |
+| 6. One source of truth | Tool versions live once, in `.github/tools/python/` and each project's `.fvmrc` | Review |
+| 7. Group by reason to change | One workflow per stack and per class | Review |
+| 8. Explicit wiring | Inputs and secrets pass explicitly at every call; no module state | Review |
+
+Entry points are the reusable workflows, the composite action and the
+`bfh-check` command. External systems are the GitHub Actions runner and
+API, Flywheel's `classify` action, symphonize's governance lint, and the
+language toolchains. The fixture projects under `tests/fixtures/` stand
+in for an adopter: each self-test runs a check against a fixture and
+compares the outcome with the one the fixture expects.
+
+actionlint is the one checker, run by `quality.yml`. No check keeps a
+baseline of known violations.
+
+**Recorded gaps:**
+
+- `bfh-check` is not linted or type-checked in CI. The repository's own
+  Python escapes the gate it publishes, so a type error there reaches
+  adopters' developers first.
+- The Python check sequence is written twice, as the steps of
+  `python-correctness.yml` and as `bfh-check`. The `bfh-check` fixture
+  job catches a divergence in outcomes, but a step added to one is not
+  added to the other.
+- The fixture harness that compares a check's outcome with a fixture's
+  expectation is copied between the Dependabot and pin-shape fixture
+  jobs, so a fix to one leaves the other behind.
 
 ## Quality classes §spec:quality-classes
 *Status: in progress*
@@ -86,7 +135,7 @@ which is the failure §spec:problem describes.
 adopter twice — once to emit it, once to reapply the ruleset.
 
 ## Summary jobs §spec:summary-jobs
-*Status: complete*
+*Status: in progress*
 
 An adopting repository emits each required class from exactly one
 summary job whose display name is the class's check name. The summary
@@ -114,11 +163,14 @@ together once both land. Only a run on the default branch tests that
 combination. The pull request run stays the gate; the default-branch
 run is the cheap check behind it.
 
-**Why a local summary job, not a direct reusable workflow call:** a
-reusable workflow call reports as `<caller job> / <called job>`, so the
-called workflow would dictate the required name. One call also reaches
-one workflow and cannot include a repository's own jobs, such as a
-build against a private SDK.
+**Why summary jobs in two places:** a reusable workflow's jobs report as
+`<caller job> / <called job>`, so a called workflow fixes the second half
+of the check name. The quality pipeline (§spec:quality-pipeline) owns
+the class names, so its summary jobs emit them for an adopter that calls
+it from a job named `quality`. One call cannot include a repository's
+own jobs, such as a build against a private SDK, so an adopter with jobs
+of its own keeps local summary jobs that depend on them and on the stack
+workflows.
 
 **Why Flywheel's classifier:** Flywheel owns the shape of its own
 commits. Matching commit messages in each repository duplicates that
@@ -127,6 +179,122 @@ knowledge and drifts when Flywheel changes it.
 **Rejected — required workflows:** a ruleset can require a whole
 workflow to pass, but only in an organization ruleset, which a user
 account cannot have (§spec:ruleset-template).
+
+## Quality pipeline §spec:quality-pipeline
+*Status: not started*
+
+A standard adopter's quality workflow holds its triggers, a concurrency
+group (§spec:run-cost), and one job named `quality` that calls this
+repository's quality pipeline with inputs. Everything else lives in the
+pipeline: Flywheel's classifier, the class jobs, and the summary jobs.
+
+- The pipeline emits `quality / governance` and `quality / correctness`,
+  because its summary jobs are named `governance` and `correctness` and
+  the caller's job is named `quality`.
+- When the caller turns security on, the pipeline also emits
+  `quality / security` from the security workflow (§spec:supply-chain).
+- The caller names its stack: `python`, `flutter`, or `none`. The
+  pipeline runs that stack's correctness workflow
+  (§spec:stack-implementations) with the stack inputs the caller passes,
+  App credentials included. `none` runs the workflow lint alone.
+- The correctness class lints the caller's workflows with actionlint, as
+  steps of the stack's job, once per run.
+- The governance class runs symphonize's governance lint with the
+  caller's README profile.
+- The summary jobs meet every rule in §spec:summary-jobs.
+
+An adopter with jobs of its own, such as a GPU test or a platform build,
+keeps local summary jobs. Those depend on its own jobs and on calls to
+the stack and security workflows, which carry the same cost rules and
+the same workflow lint as the pipeline does.
+
+**Why a pipeline:** copied workflows drift (§spec:problem). With the
+pipeline, a fix lands once here, and each adopter takes it with the SHA
+bump Dependabot already proposes. Only the caller file stays per
+repository, and it differs between adopters only in its inputs.
+
+**Why the caller keeps triggers and concurrency:** a called workflow
+cannot declare the events that start its caller. Concurrency stays
+beside the triggers, at the caller's workflow level, so one group
+cancels the whole run. GitHub cancels the caller when a caller and the
+workflow it calls share a group, so the pipeline declares none.
+
+**Why the check names survive the call:** GitHub names a called job's
+check `<caller job> / <called job>`. A caller job named `governance`
+that calls symphonize's reusable lint already reports as
+`governance / lint`. The ruleset template therefore needs no change for
+an adopter that moves to the pipeline.
+
+**Why workflow lint sits in the stack job:** every adopter surveyed runs
+actionlint, and in a job of its own it bills a whole minute for seconds
+of work (§spec:run-cost).
+
+**Rejected — workflow templates:** an organization's starter workflows
+are copied into a repository when it adopts one and never updated, which
+is the drift the pipeline removes.
+
+**Rejected — required workflows:** an organization ruleset can run a
+central workflow with no file in the repository, but a user account
+cannot have one (§spec:summary-jobs).
+
+**Rejected — syncing whole files:** a tool that pushes one workflow file
+into every repository overwrites each adopter's inputs or needs a merge
+per repository, and it bypasses the pinned-SHA review that Dependabot
+gives a reusable workflow.
+
+**Tradeoff accepted:** each release of this repository opens one
+Dependabot pull request per adopter. Flywheel's auto-merge of dependency
+updates (§spec:supply-chain) lands them on a green `quality /
+correctness`. The call nests two deep, caller to pipeline to stack
+workflow, within GitHub's limit of ten.
+
+## Run cost §spec:run-cost
+*Status: not started*
+
+GitHub bills hosted runner time per job, rounded up to a whole minute,
+and a job left without a timeout runs for up to six hours. The quality
+phase is built so that billed time tracks the time the checks run.
+
+- Checks in one class that each take seconds run as steps of one job.
+  Each step runs even when an earlier one failed, so one run reports
+  every failure.
+- Checks in different classes never share a job, so a failure reports
+  under its own class.
+- A check gets a job of its own only when it needs a different runner,
+  or when it runs long enough to set the run's finish time.
+- Every job this repository publishes carries a timeout. The stack
+  workflows and the pipeline take a timeout input for adopters whose
+  tests run long.
+- The stack workflows and the pipeline take a runner input, so an
+  adopter can run its checks on a self-hosted runner. Classify and the
+  summary jobs stay on hosted runners, so a summary still reports when a
+  self-hosted runner is offline.
+- An adopter's quality workflow cancels a pull request's run when a
+  newer commit supersedes it. A push to the default branch and a merge
+  group run each take a group of their own and are never cancelled.
+
+**Why merge short checks:** in one adopter, jobs ran about 1,230
+minutes over four days and billed about 2,470. In another, every job
+finished in under a minute, and about 360 minutes of running billed
+about 1,260.
+
+**Why a timeout on every job:** one hung job in an adopter ran to the
+six-hour default and billed 360 minutes, more than its whole test suite
+over the same four days.
+
+**Why the default branch is never cancelled:** the default-branch run is
+the only test of two changes combined (§spec:summary-jobs). An adopter
+whose concurrency group was keyed on the ref, with cancellation always
+on, cancelled each default-branch run when the next merge landed.
+
+**Rejected — one job for every class:** it bills least, but a lint
+failure would then fail governance and correctness together, and the
+checks list would no longer say which class broke.
+
+**Tradeoff accepted:** checks merged into one job run one after
+another. When those checks were the run's slowest path, the run takes
+longer: one adopter's correctness class went from about 40 seconds to
+about 80.
 
 ## Stack implementations §spec:stack-implementations
 *Status: in progress*
