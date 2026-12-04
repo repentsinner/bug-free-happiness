@@ -188,52 +188,6 @@ confirm it reports no drift. Confirm a Dependabot PR in the pilot
 satisfies `flywheel/conventional-commit`. Open a PR whose test fails,
 and confirm it cannot auto-merge.
 
-## Run cost in the published workflows §road:run-cost
-
-### Prepare the published workflows §road:prepare-published-workflows
-
-Lint and type-check `bfh-check` in `.github/workflows/quality.yml`, and
-share one fixture harness between the Dependabot and pin-shape fixture
-jobs there, closing two of the gaps recorded in §spec:architecture.
-
-### Add timeouts and a runner input to the stack workflows §road:stack-workflow-inputs
-
-Give every job in `python-correctness.yml`, `flutter-correctness.yml`
-and `security.yml` a timeout, and give each workflow a timeout input and
-a runner input. §spec:run-cost. Depends on
-§road:prepare-published-workflows.
-
-### Merge the security checks into one job §road:merge-security-jobs
-
-Run the Dependabot configuration check and the pin-shape check as steps
-of one job in `security.yml`, each step running after a failure.
-§spec:run-cost §spec:supply-chain. Depends on
-§road:stack-workflow-inputs.
-
-### Lint the caller's workflows in the stack job §road:stack-workflow-lint
-
-Run actionlint over the caller's workflows as steps of the job in
-`python-correctness.yml` and once per run in `flutter-correctness.yml`,
-with an input that turns it off for the self-test's fixture calls, and a
-failing fixture under `tests/fixtures/`. §spec:quality-pipeline
-§spec:run-cost. Depends on §road:stack-workflow-inputs.
-
-### Apply the run-cost rules to this repository §road:self-run-cost
-
-Give `.github/workflows/quality.yml` the concurrency group and job
-timeouts §spec:run-cost names, drop its own actionlint job in favour of
-the stack job's, and show the concurrency group and the new inputs in
-the README's usage example. §spec:run-cost §spec:summary-jobs. Depends
-on §road:merge-security-jobs and §road:stack-workflow-lint.
-
-**Verify:** On a PR, confirm every job in the run has a timeout, the
-checks list shows one security job where there were two, and
-`quality / correctness` is green. Break a workflow in a fixture, and
-confirm the stack job fails naming actionlint while its other checks
-still report. Push a second commit to the PR while the first run is in
-progress, and confirm the first run is cancelled. Merge two PRs in quick
-succession, and confirm both default-branch runs complete.
-
 ## Quality pipeline §road:quality-pipeline
 
 ### Publish the quality pipeline §road:publish-pipeline
@@ -242,7 +196,7 @@ Add reusable `.github/workflows/quality-pipeline.yml`, which runs
 Flywheel's classifier, the governance lint, the named stack's workflow
 and, when asked, the security workflow, and emits the `governance`,
 `correctness` and `security` summary jobs. §spec:quality-pipeline
-§spec:summary-jobs §spec:run-cost. Depends on §road:self-run-cost.
+§spec:summary-jobs §spec:run-cost.
 
 ### Self-test the pipeline §road:pipeline-self-test
 

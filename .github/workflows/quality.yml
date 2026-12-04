@@ -9,9 +9,17 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it supersedes. Pushes to main
+# and merge groups each take a group of their own and are never cancelled:
+# each is the only run its commit gets (§spec:run-cost).
+concurrency:
+  group: quality-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   classify:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       derived_release_commit: ${{ steps.classify.outputs.derived_release_commit }}
       promotion_pr: ${{ steps.classify.outputs.promotion_pr }}
@@ -26,50 +34,24 @@ jobs:
     with:
       readme-type: library
 
-  actionlint:
-    needs: classify
-    if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Digest copied from the release's checksums file, so a replaced
-      # release asset fails here rather than running.
-      - name: Install actionlint
-        env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-        run: |
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl -sfLo "$archive" \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
-
-      # actionlint skips run: blocks silently when shellcheck is absent, so
-      # its absence has to fail the job rather than pass it.
-      - name: Lint workflows
-        run: |
-          command -v shellcheck
-          "$RUNNER_TEMP/actionlint"
-
   # Self-test of security.yml. The call runs the workflow end to end on the
-  # pass fixture. The fixtures job runs the check step's own script on every
-  # fixture under tests/fixtures/dependabot/ and compares each outcome, so a
-  # fixture that should fail does not leave a failed job on every PR.
-  dependabot-config-call:
+  # Dependabot pass fixture. The fixtures job runs each check step's own
+  # script on every fixture under tests/fixtures/dependabot/ and
+  # tests/fixtures/pin-shape/ and compares each outcome, so a fixture that
+  # should fail does not leave a failed job on every PR. The pin-shape
+  # fixtures pin real Actions, because the check reads their tags.
+  security-call:
     needs: classify
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/security.yml
     with:
       path: tests/fixtures/dependabot/pass
 
-  dependabot-config-fixtures:
+  security-fixtures:
     needs: classify
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,70 +60,37 @@ jobs:
       # Each fixture's output is indented before printing: a bare ::error
       # line would raise an annotation for a failure the test expects.
       - name: Check each fixture's outcome
-        id: fixtures
         run: |
-          check="$RUNNER_TEMP/check.sh"
-          yq '.jobs.dependabot-config.steps[] | select(.id == "check") | .run' \
-            .github/workflows/security.yml > "$check"
-          [ "$(head -c 4 "$check")" != null ]
-
           mismatches=0
+          use() {
+            check="$RUNNER_TEMP/$1.sh"
+            fixtures="tests/fixtures/$2"
+            yq ".jobs.security.steps[] | select(.id == \"$1\") | .run" \
+              .github/workflows/security.yml > "$check"
+            [ "$(head -c 4 "$check")" != null ]
+          }
           expect() {
             local fixture=$1 want=$2 text=$3 out status=0
-            out=$(CHECK_PATH="tests/fixtures/dependabot/$fixture" \
+            out=$(CHECK_PATH="$fixtures/$fixture" \
               bash --noprofile --norc -eo pipefail "$check" 2>&1) || status=1
             if [ "$status" = "$want" ] && grep -qF -- "$text" <<< "$out"; then
-              echo "ok       $fixture"
+              echo "ok       $fixtures/$fixture"
             else
-              echo "mismatch $fixture: exit $status, want $want and text '$text'"
+              echo "mismatch $fixtures/$fixture: exit $status, want $want and text '$text'"
               mismatches=$((mismatches + 1))
             fi
             mapfile -t lines <<< "$out"
             printf '    %s\n' "${lines[@]}"
           }
 
+          use dependabot-config dependabot
           expect pass 0 "conforms"
           expect missing-config 1 "no Dependabot configuration"
           expect missing-ecosystem 1 "package-ecosystem pub"
           expect infrequent 1 "is monthly"
           expect ungrouped 1 "minor and patch"
-          [ "$mismatches" -eq 0 ]
 
-  # Same harness for the pin-shape check: its step's own script against each
-  # fixture under tests/fixtures/pin-shape/. The fixtures pin real Actions,
-  # because the check reads their tags.
-  pin-shape-fixtures:
-    needs: classify
-    if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check each fixture's outcome
-        id: fixtures
-        run: |
-          check="$RUNNER_TEMP/check.sh"
-          yq '.jobs.pin-shape.steps[] | select(.id == "check") | .run' \
-            .github/workflows/security.yml > "$check"
-          [ "$(head -c 4 "$check")" != null ]
-
-          mismatches=0
-          expect() {
-            local fixture=$1 want=$2 text=$3 out status=0
-            out=$(CHECK_PATH="tests/fixtures/pin-shape/$fixture" \
-              bash --noprofile --norc -eo pipefail "$check" 2>&1) || status=1
-            if [ "$status" = "$want" ] && grep -qF -- "$text" <<< "$out"; then
-              echo "ok       $fixture"
-            else
-              echo "mismatch $fixture: exit $status, want $want and text '$text'"
-              mismatches=$((mismatches + 1))
-            fi
-            mapfile -t lines <<< "$out"
-            printf '    %s\n' "${lines[@]}"
-          }
-
+          use pin-shape pin-shape
           expect pass 0 "pin shape conforms"
           expect tag-ref 1 "ci.yml:7: actions/checkout@v4 is not pinned to a 40-character commit SHA"
           expect no-comment 1 "needs a comment naming the release at its commit: v7.0.1"
@@ -155,7 +104,8 @@ jobs:
   # Self-test of python-correctness.yml: one call per fixture under
   # tests/fixtures/python/. Each failing fixture breaks exactly one check, and
   # `expect` names it, so every call passes when the workflow behaves and the
-  # run carries no failed job.
+  # run carries no failed job. python-pass and flutter-pass lint this
+  # repository's own workflows; python-fail-workflows lints a broken one.
 
   python-pass:
     needs: classify
@@ -169,6 +119,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/python-correctness.yml
     with:
+      lint-workflows: false
       path: tests/fixtures/python/pass
       type-checker: mypy
 
@@ -177,6 +128,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/python-correctness.yml
     with:
+      lint-workflows: false
       path: tests/fixtures/python/fail-lint
       expect: lint
 
@@ -185,6 +137,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/python-correctness.yml
     with:
+      lint-workflows: false
       path: tests/fixtures/python/fail-format
       expect: format
 
@@ -193,6 +146,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/python-correctness.yml
     with:
+      lint-workflows: false
       path: tests/fixtures/python/fail-types
       expect: types
 
@@ -201,21 +155,45 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/python-correctness.yml
     with:
+      lint-workflows: false
       path: tests/fixtures/python/fail-tests
       expect: tests
 
+  python-fail-workflows:
+    needs: classify
+    if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
+    uses: ./.github/workflows/python-correctness.yml
+    with:
+      path: tests/fixtures/python/pass
+      workflows-root: tests/fixtures/workflows/fail
+      expect: workflows
+
   # bfh-check, the local command, against the same fixtures: each failing
   # fixture's summary names its own check, so a local run reports what CI does.
+  # Its own source is held to the checks it runs, at the versions it pins.
   bfh-check:
     needs: classify
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Lint bfh-check
+        working-directory: .github/tools/python
+        run: uv run --locked ruff check .
+      - name: Check bfh-check's format
+        if: ${{ !cancelled() }}
+        working-directory: .github/tools/python
+        run: uv run --locked ruff format --check .
+      - name: Type-check bfh-check
+        if: ${{ !cancelled() }}
+        working-directory: .github/tools/python
+        run: uv run --locked pyright bfh_check.py
       - name: Check each fixture's summary
+        if: ${{ !cancelled() }}
         run: |
           mismatches=0
           expect() {
@@ -266,6 +244,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/flutter-correctness.yml
     with:
+      lint-workflows: false
       packages: tests/fixtures/flutter/floor
       sdk-version: 3.14.0
       floor: true
@@ -276,6 +255,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/flutter-correctness.yml
     with:
+      lint-workflows: false
       packages: tests/fixtures/flutter/downgrade
       sdk-version: 3.14.0
       downgrade: true
@@ -286,6 +266,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/flutter-correctness.yml
     with:
+      lint-workflows: false
       packages: tests/fixtures/flutter/fail-deps
       expect: deps
 
@@ -294,6 +275,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/flutter-correctness.yml
     with:
+      lint-workflows: false
       packages: tests/fixtures/flutter/fail-analyze
       expect: analyze
 
@@ -302,6 +284,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/flutter-correctness.yml
     with:
+      lint-workflows: false
       packages: tests/fixtures/flutter/fail-format
       expect: format
 
@@ -310,6 +293,7 @@ jobs:
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
     uses: ./.github/workflows/flutter-correctness.yml
     with:
+      lint-workflows: false
       packages: tests/fixtures/flutter/fail-tests
       expect: tests
 
@@ -321,6 +305,7 @@ jobs:
     needs: [classify, governance-lint]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail when a governance job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
@@ -333,9 +318,10 @@ jobs:
   # Not a required check yet (§spec:supply-chain).
   security:
     name: quality / security
-    needs: [classify, dependabot-config-call, dependabot-config-fixtures, pin-shape-fixtures]
+    needs: [classify, security-call, security-fixtures]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail when a security job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
@@ -349,13 +335,13 @@ jobs:
     name: quality / correctness
     needs:
       - classify
-      - actionlint
       - python-pass
       - python-pass-mypy
       - python-fail-lint
       - python-fail-format
       - python-fail-types
       - python-fail-tests
+      - python-fail-workflows
       - flutter-pass
       - flutter-floor
       - flutter-downgrade
@@ -366,6 +352,7 @@ jobs:
       - bfh-check
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Fail when a correctness job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

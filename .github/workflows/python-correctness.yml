@@ -1,7 +1,8 @@
 name: python-correctness
 
 # Correctness checks for a uv project (§spec:stack-implementations): ruff
-# lint and format, a type checker, and the project's tests. An adopter calls
+# lint and format, a type checker, the project's tests, and actionlint over
+# the caller's workflows, as steps of one job (§spec:run-cost). An adopter calls
 # this workflow and makes its `quality / correctness` summary job depend on
 # the call.
 #
@@ -22,12 +23,35 @@ on:
         description: pyright (preferred) or mypy (deprecated, warns). none is transitional and warns.
         type: string
         default: pyright
+      lint-workflows:
+        description: >-
+          Lint the caller's workflows with actionlint. The quality pipeline
+          always does; a self-test call turns it off.
+        type: boolean
+        default: true
+      runs-on:
+        description: >-
+          Runner for the job: a label, or a JSON array of labels such as
+          ["self-hosted", "linux"].
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Minutes the job may run before it is cancelled.
+        type: number
+        default: 30
       expect:
         description: >-
           Self-test only. pass, or the one step expected to fail: lint,
-          format, types or tests. The job passes when every step matches.
+          format, types, tests or workflows. The job passes when every step
+          matches.
         type: string
         default: pass
+      workflows-root:
+        description: >-
+          Self-test only. Directory whose .github/workflows/ the workflow
+          lint reads, in place of the repository root.
+        type: string
+        default: .
       app-client-id:
         description: >-
           Client ID of a GitHub App with Contents read access to the project's
@@ -46,7 +70,8 @@ permissions:
 
 jobs:
   python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     defaults:
       run:
         working-directory: ${{ inputs.path }}
@@ -170,6 +195,16 @@ jobs:
         continue-on-error: true
         run: uv run pytest
 
+      # $/ names this repository at the commit the caller pinned.
+      - name: Lint workflows
+        id: workflows
+        if: inputs.lint-workflows
+        continue-on-error: true
+        uses: $/.github/actions/lint-workflows
+        with:
+          root: ${{ inputs.workflows-root }}
+
+      # A workflow lint turned off is skipped, which counts as passing.
       - name: Verdict
         env:
           EXPECT: ${{ inputs.expect }}
@@ -177,17 +212,19 @@ jobs:
           FORMAT: ${{ steps.format.outcome }}
           TYPES: ${{ steps.types.outcome }}
           TESTS: ${{ steps.tests.outcome }}
+          WORKFLOWS: ${{ steps.workflows.outcome }}
         run: |
           case "$EXPECT" in
-            pass | lint | format | types | tests) ;;
-            *) echo "::error::expect must be pass, lint, format, types or tests, not '$EXPECT'"; exit 1 ;;
+            pass | lint | format | types | tests | workflows) ;;
+            *) echo "::error::expect must be pass, lint, format, types, tests or workflows, not '$EXPECT'"; exit 1 ;;
           esac
           mismatches=0
-          for step in lint format types tests; do
+          for step in lint format types tests workflows; do
             var="${step^^}"
             outcome="${!var}"
             want=success
             [ "$step" = "$EXPECT" ] && want=failure
+            [ "$outcome" = skipped ] && [ "$want" = success ] && outcome=success
             echo "$step: $outcome (expected $want)"
             [ "$outcome" = "$want" ] || mismatches=$((mismatches + 1))
           done

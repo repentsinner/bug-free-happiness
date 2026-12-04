@@ -16,6 +16,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       # SHA-pinned, not @v2: this action receives a GitHub App private key,
       # and a floating tag lets its repository repoint that credential at new

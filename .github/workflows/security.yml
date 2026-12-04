@@ -2,7 +2,8 @@ name: security
 
 # Supply-chain checks behind `quality / security` (§spec:supply-chain). An
 # adopter calls this workflow and makes its `quality / security` summary job
-# depend on the call.
+# depend on the call. The checks take seconds, so they share one job, and the
+# second runs after the first fails (§spec:run-cost).
 on:
   workflow_call:
     inputs:
@@ -10,13 +11,24 @@ on:
         description: Directory to check, relative to the repository root.
         type: string
         default: .
+      runs-on:
+        description: >-
+          Runner for the job: a label, or a JSON array of labels such as
+          ["self-hosted", "linux"].
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Minutes the job may run before it is cancelled.
+        type: number
+        default: 10
 
 permissions:
   contents: read
 
 jobs:
-  dependabot-config:
-    runs-on: ubuntu-latest
+  security:
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +39,7 @@ jobs:
       # patch updates grouped. yq ships on the Ubuntu runner image; its
       # absence fails the job rather than skipping the checks.
       - name: Check the Dependabot configuration
-        id: check
+        id: dependabot-config
         env:
           CHECK_PATH: ${{ inputs.path }}
         run: |
@@ -100,13 +112,6 @@ jobs:
           fi
           echo "$config conforms: $(tr '\n' ' ' <<< "$ecosystems")"
 
-  pin-shape:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       # Fails unless every external `uses:` under .github/workflows/ pins a
       # 40-character commit SHA, followed by a comment naming a release tag at
       # that commit: the most specific one, `v7.0.1` rather than `v7`, where
@@ -114,10 +119,12 @@ jobs:
       # so a comment left behind by an update fails. An Action with no tag at
       # its commit passes only when listed, unexpired, in
       # .github/unreleased-actions.yml, with a `# <branch> <YYYY-MM-DD>`
-      # comment. Local references are exempt. A repository whose tags cannot
-      # be read gets the comment's shape checked instead, and a warning.
+      # comment. Local `./` and self-repository `$/` references are exempt.
+      # A repository whose tags cannot be read gets the comment's shape
+      # checked instead, and a warning.
       - name: Check the pin shape of every Action reference
-        id: check
+        id: pin-shape
+        if: ${{ !cancelled() }}
         env:
           CHECK_PATH: ${{ inputs.path }}
         run: |
@@ -184,7 +191,7 @@ jobs:
                 comment=${value#* # }
                 comment=${comment%"${comment##*[![:space:]]}"}
               fi
-              [[ "$ref" == ./* ]] && continue
+              [[ "$ref" == ./* || "$ref" == \$/* ]] && continue
               action=$(cut -d/ -f1-2 <<< "${ref%@*}")
               sha=${ref##*@}
               where="$file:$n: $ref"

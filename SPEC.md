@@ -89,21 +89,16 @@ language toolchains. The fixture projects under `tests/fixtures/` stand
 in for an adopter: each self-test runs a check against a fixture and
 compares the outcome with the one the fixture expects.
 
-actionlint is the one checker, run by `quality.yml`. No check keeps a
-baseline of known violations.
+actionlint runs in the Python stack job's self-test call, and ruff and
+pyright check `bfh-check` in `quality.yml`'s `bfh-check` job. No check
+keeps a baseline of known violations.
 
 **Recorded gaps:**
 
-- `bfh-check` is not linted or type-checked in CI. The repository's own
-  Python escapes the gate it publishes, so a type error there reaches
-  adopters' developers first.
 - The Python check sequence is written twice, as the steps of
   `python-correctness.yml` and as `bfh-check`. The `bfh-check` fixture
   job catches a divergence in outcomes, but a step added to one is not
   added to the other.
-- The fixture harness that compares a check's outcome with a fixture's
-  expectation is copied between the Dependabot and pin-shape fixture
-  jobs, so a fix to one leaves the other behind.
 
 ## Quality classes §spec:quality-classes
 *Status: in progress*
@@ -249,7 +244,7 @@ correctness`. The call nests two deep, caller to pipeline to stack
 workflow, within GitHub's limit of ten.
 
 ## Run cost §spec:run-cost
-*Status: not started*
+*Status: complete*
 
 GitHub bills hosted runner time per job, rounded up to a whole minute,
 and a job left without a timeout runs for up to six hours. The quality

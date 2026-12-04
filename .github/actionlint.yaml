@@ -2,7 +2,12 @@
 # job.workflow_sha, which GitHub provides in a reusable workflow's job.
 # python-correctness.yml reads them to fetch its own tool pins, and
 # flutter-correctness.yml to fetch its own action.
+#
+# actionlint 1.7.12 also predates the self-repository reference, `$/`, which
+# names this repository at the commit a caller pinned. The stack workflows
+# run the lint-workflows action through it.
 paths:
   .github/workflows/*-correctness.yml:
     ignore:
       - 'property "workflow_(repository|sha)" is not defined in object type'
+      - 'specifying action "\$/[^"]*" in invalid format because ref is missing'
