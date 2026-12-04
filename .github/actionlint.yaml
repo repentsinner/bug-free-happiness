@@ -11,3 +11,9 @@ paths:
     ignore:
       - 'property "workflow_(repository|sha)" is not defined in object type'
       - 'specifying action "\$/[^"]*" in invalid format because ref is missing'
+  # The pipeline calls the stack and security workflows through `$/` as well,
+  # so actionlint cannot read their inputs; the self-test calls cover them.
+  .github/workflows/quality-pipeline.yml:
+    ignore:
+      - 'reusable workflow call "\$/[^"]*" at "uses" is not following the format'
+      - 'specifying action "\$/[^"]*" in invalid format because ref is missing'

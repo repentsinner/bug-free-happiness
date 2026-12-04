@@ -297,6 +297,37 @@ jobs:
       packages: tests/fixtures/flutter/fail-tests
       expect: tests
 
+  # Self-test of quality-pipeline.yml: one call per stack against the passing
+  # fixtures. The caller jobs are not named `quality`, so their summaries
+  # report as `pipeline-<stack> / <class>` and post no second
+  # `quality / <class>` check. The Python call also turns security on.
+  pipeline-python:
+    needs: classify
+    if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
+    uses: ./.github/workflows/quality-pipeline.yml
+    with:
+      stack: python
+      readme-type: library
+      path: tests/fixtures/python/pass
+      security: true
+
+  pipeline-flutter:
+    needs: classify
+    if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
+    uses: ./.github/workflows/quality-pipeline.yml
+    with:
+      stack: flutter
+      readme-type: library
+      packages: tests/fixtures/flutter/flutter-pass
+
+  pipeline-none:
+    needs: classify
+    if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
+    uses: ./.github/workflows/quality-pipeline.yml
+    with:
+      stack: none
+      readme-type: library
+
   # Summary jobs carry the required check names. Each runs whatever its
   # dependencies' outcome, because GitHub counts a skipped required check as
   # passing. classify is a dependency too: if it fails, the class jobs skip.
@@ -350,6 +381,9 @@ jobs:
       - flutter-fail-format
       - flutter-fail-tests
       - bfh-check
+      - pipeline-python
+      - pipeline-flutter
+      - pipeline-none
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

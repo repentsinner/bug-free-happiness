@@ -1,0 +1,216 @@
+name: quality-pipeline
+
+# The quality phase in one call (§spec:quality-pipeline). A standard adopter's
+# quality workflow keeps its triggers and concurrency group and calls this
+# workflow from one job named `quality`. GitHub names a called job's check
+# `<caller job> / <called job>`, so the summary jobs below report as
+# `quality / governance`, `quality / correctness` and `quality / security`.
+#
+# The stack workflows, the security workflow and the lint-workflows action
+# are reached through the self-repository reference `$/`, which names this
+# repository at the commit the caller pinned, so a caller gets every part
+# from one SHA.
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: python, flutter, or none (workflow lint only).
+        type: string
+        required: true
+      readme-type:
+        description: >-
+          README profile for the governance lint: library or application.
+          Empty skips the README check.
+        type: string
+        default: ""
+      security:
+        description: Also run the supply-chain checks and report quality / security.
+        type: boolean
+        default: false
+      runs-on:
+        description: >-
+          Runner for the stack and security jobs: a label, or a JSON array of
+          labels such as ["self-hosted", "linux"]. Classify and the summary
+          jobs stay on hosted runners.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Minutes each stack job may run before it is cancelled.
+        type: number
+        default: 30
+      path:
+        description: Python stack. Directory of the uv project.
+        type: string
+        default: .
+      type-checker:
+        description: Python stack. pyright (preferred) or mypy (deprecated, warns).
+        type: string
+        default: pyright
+      packages:
+        description: Flutter stack. Package directories, separated by whitespace.
+        type: string
+        default: .
+      sdk-version:
+        description: Flutter stack. SDK release for a package without a .fvmrc.
+        type: string
+        default: ""
+      floor:
+        description: Flutter stack. Also run each package on its oldest admitted SDK.
+        type: boolean
+        default: false
+      downgrade:
+        description: Flutter stack. Also run each package against its lowest direct dependencies.
+        type: boolean
+        default: false
+      app-client-id:
+        description: >-
+          Client ID of a GitHub App with Contents read access to the
+          project's private git dependencies.
+        type: string
+        default: ""
+    secrets:
+      app-private-key:
+        description: Private key of the app-client-id App.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Flywheel's release, back-merge and promotion commits carry no reviewable
+  # change, so class jobs skip on them and the summary jobs still pass. The
+  # stack name is checked here, so a misspelt stack fails every class.
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      derived_release_commit: ${{ steps.classify.outputs.derived_release_commit }}
+      promotion_pr: ${{ steps.classify.outputs.promotion_pr }}
+    steps:
+      - name: Check the stack
+        env:
+          STACK: ${{ inputs.stack }}
+        run: |
+          case "$STACK" in
+            python | flutter | none) ;;
+            *) echo "::error::stack must be python, flutter or none, not '$STACK'"; exit 1 ;;
+          esac
+      - id: classify
+        uses: point-source/flywheel/classify@59758d1940ebe054ce9fdd4b7a7dc79a0cf235e0 # v2.1.0
+
+  governance-lint:
+    needs: classify
+    if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
+    uses: repentsinner/symphonize/.github/workflows/governance-lint.yml@1025d00f32bb7ffdfcddf0385be8e0935559b8c9 # notation--v0.2.12
+    with:
+      readme-type: ${{ inputs.readme-type }}
+
+  python:
+    needs: classify
+    if: >-
+      inputs.stack == 'python' &&
+      needs.classify.outputs.derived_release_commit != 'true' &&
+      needs.classify.outputs.promotion_pr != 'true'
+    uses: $/.github/workflows/python-correctness.yml
+    with:
+      path: ${{ inputs.path }}
+      type-checker: ${{ inputs.type-checker }}
+      runs-on: ${{ inputs.runs-on }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      app-client-id: ${{ inputs.app-client-id }}
+    secrets:
+      app-private-key: ${{ secrets.app-private-key }}
+
+  flutter:
+    needs: classify
+    if: >-
+      inputs.stack == 'flutter' &&
+      needs.classify.outputs.derived_release_commit != 'true' &&
+      needs.classify.outputs.promotion_pr != 'true'
+    uses: $/.github/workflows/flutter-correctness.yml
+    with:
+      packages: ${{ inputs.packages }}
+      sdk-version: ${{ inputs.sdk-version }}
+      floor: ${{ inputs.floor }}
+      downgrade: ${{ inputs.downgrade }}
+      runs-on: ${{ inputs.runs-on }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      app-client-id: ${{ inputs.app-client-id }}
+    secrets:
+      app-private-key: ${{ secrets.app-private-key }}
+
+  # A repository with no stack still has workflows, and the correctness
+  # class lints them.
+  workflows:
+    needs: classify
+    if: >-
+      inputs.stack == 'none' &&
+      needs.classify.outputs.derived_release_commit != 'true' &&
+      needs.classify.outputs.promotion_pr != 'true'
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/lint-workflows
+
+  security-checks:
+    needs: classify
+    if: >-
+      inputs.security &&
+      needs.classify.outputs.derived_release_commit != 'true' &&
+      needs.classify.outputs.promotion_pr != 'true'
+    uses: $/.github/workflows/security.yml
+    with:
+      runs-on: ${{ inputs.runs-on }}
+
+  # Summary jobs carry the class names (§spec:summary-jobs). Each runs
+  # whatever its dependencies' outcome, because GitHub counts a skipped
+  # required check as passing, and fails when any of them failed or was
+  # cancelled. A stack job skipped by its `if:` counts as success.
+  governance:
+    name: governance
+    needs: [classify, governance-lint]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a governance job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          exit 1
+
+  correctness:
+    name: correctness
+    needs: [classify, python, flutter, workflows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a correctness job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          exit 1
+
+  # Reported only when the caller turns security on.
+  security:
+    name: security
+    needs: [classify, security-checks]
+    if: always() && inputs.security
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a security job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          exit 1
