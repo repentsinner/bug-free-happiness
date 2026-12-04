@@ -1,8 +1,11 @@
 name: Flywheel — Push
 
 on:
+  # Flywheel acts only on the branches a stream in .flywheel.yml names, and
+  # does nothing on a push to any other (§spec:check-placement). Keep this
+  # list equal to the streams' branches.
   push:
-    branches: ["**"]
+    branches: [main]
 
 concurrency:
   group: flywheel-push-${{ github.ref_name }}

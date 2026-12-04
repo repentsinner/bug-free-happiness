@@ -296,6 +296,53 @@ another. When those checks were the run's slowest path, the run takes
 longer: one adopter's correctness class went from about 40 seconds to
 about 80.
 
+### Check placement §spec:check-placement
+
+Each check runs once for each tree it can disagree about, at the
+cheapest stage that still sees its failure. A gate that an agent obeys
+blocks the agent's own command. An agent acts on what that command
+returns, and nothing calls it back when a later run fails. Hosted
+minutes go to what a developer's machine does not reproduce: a clean
+environment built from the lockfile, the tree merged with the default
+branch, and other platforms.
+
+- A commit hook checks the commit message only. CI sees only the
+  pushed tip, so a test at each commit slows the author and catches
+  nothing the push does not.
+- When an agent pushes, an adopter's pre-push hook runs every check
+  that reproduces locally. When a person pushes, it runs a check that
+  takes about a second.
+- An agent's tool settings refuse a push that skips git hooks, and a
+  push from a clone that has not installed the adopter's hooks.
+- After it pushes, an agent waits on the pull request's quality run,
+  and fixes a red run before it reports the work done.
+- The pull request's quality run is the authority. Each later push to
+  the pull request runs it again and cancels the run it supersedes.
+- The default-branch run after a merge stays. It is the only test of
+  two changes combined, and the only run of a step that runs on a push
+  alone.
+- Flywheel's push workflow triggers only on the branches its streams
+  name. Flywheel does nothing on any other branch, and each such run
+  bills a minute.
+
+**Why the gate blocks the agent's own command:** agents in two adopters
+pushed and moved on without reading CI. Their red branches sat, and
+each later push ran the same failing checks again.
+
+**Why a person's hook stays fast:** a pre-push hook that takes a minute
+and a half gets skipped with `--no-verify`, and a skipped gate protects
+nothing.
+
+**Why the default-branch run stays:** in one adopter, a path filter
+fetched the previous commit with git only on a push to the default
+branch. A change dropped that checkout's credentials. Every pull request
+run passed, and every default-branch run failed.
+
+**Rejected — a merge queue as the one run:** it replaces the pull
+request run and the default-branch run with one run of the tree that
+merges. GitHub offers it on private repositories only under GitHub
+Enterprise Cloud.
+
 ## Stack implementations §spec:stack-implementations
 *Status: in progress*
 
