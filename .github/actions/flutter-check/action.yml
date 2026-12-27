@@ -71,7 +71,7 @@ runs:
     - name: Mint a token for private dependencies
       id: deps-token
       if: inputs.app-client-id != ''
-      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
       with:
         client-id: ${{ inputs.app-client-id }}
         private-key: ${{ inputs.app-private-key }}
@@ -93,7 +93,7 @@ runs:
 
     - name: Install Flutter
       if: steps.resolve.outputs.install == 'flutter'
-      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
       with:
         channel: stable
         flutter-version: ${{ steps.resolve.outputs.version }}
@@ -104,7 +104,7 @@ runs:
     # annotations.
     - name: Install Dart
       if: steps.resolve.outputs.install == 'dart'
-      uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
       with:
         sdk: ${{ steps.resolve.outputs.version }}
         problem-matcher: "false"
